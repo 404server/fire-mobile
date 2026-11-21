@@ -3,10 +3,16 @@ package kz.itspace.fire
 import kz.itspace.fire.model.Alarm
 import kz.itspace.fire.model.CallStatus
 import kz.itspace.fire.model.Incident
+import kz.itspace.fire.data.Converters
+import kz.itspace.fire.model.addressError
 import kz.itspace.fire.model.busyUnits
+import kz.itspace.fire.model.countError
+import kz.itspace.fire.model.phoneError
 import kz.itspace.fire.model.formatElapsed
 import kz.itspace.fire.model.queue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ModelTest {
@@ -38,5 +44,25 @@ class ModelTest {
         assertEquals("0:05", formatElapsed(5_000))
         assertEquals("12:34", formatElapsed(754_000))
         assertEquals("1:02:03", formatElapsed(3_723_000))
+    }
+
+    @Test
+    fun incidentSurvivesDatabaseRoundTrip() {
+        val c = Converters()
+        listOf(Incident.Fire(9), Incident.Accident(0), Incident.Medical(true), Incident.Medical(false)).forEach {
+            assertEquals(it, c.stringToIncident(c.incidentToString(it)))
+        }
+    }
+
+    @Test
+    fun formValidation() {
+        assertNotNull(addressError("  "))
+        assertNull(addressError("пр. Абая, 1"))
+        assertNull(phoneError(""))
+        assertNull(phoneError("+7 701 123 45 67"))
+        assertNotNull(phoneError("123"))
+        assertNotNull(countError("", isFloor = false))
+        assertNotNull(countError("0", isFloor = true))
+        assertNull(countError("0", isFloor = false))
     }
 }

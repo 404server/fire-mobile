@@ -1,26 +1,29 @@
 package kz.itspace.fire
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kz.itspace.fire.data.AlarmRepository
+import kz.itspace.fire.data.AppDatabase
+import kz.itspace.fire.data.Event
 import kz.itspace.fire.model.Alarm
 import kz.itspace.fire.model.Ambulance
-import kz.itspace.fire.model.CallStatus
-import kz.itspace.fire.model.EntityRandomizer
 import kz.itspace.fire.model.FireTruck
 import kz.itspace.fire.model.Incident
 import kz.itspace.fire.model.Vehicle
-import kz.itspace.fire.model.busyUnits
 import kotlin.time.Duration.Companion.milliseconds
 
-class DispatchViewModel : ViewModel() {
+class DispatchViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val repo = AlarmRepository(AppDatabase.get(app).dao())
 
     val units: List<Vehicle> = listOf(
         FireTruck("Пожарная-1"),
@@ -29,8 +32,10 @@ class DispatchViewModel : ViewModel() {
         Ambulance("Скорая-2"),
     )
 
-    private val _alarms = MutableStateFlow(List(3) { EntityRandomizer.randomAlarm(id = it + 1, minutesAgo = 7 - it * 3) })
-    val alarms: StateFlow<List<Alarm>> = _alarms.asStateFlow()
+    val alarms: StateFlow<List<Alarm>> = repo.alarms.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** История всех вызовов, новые сверху. */
+    val events: StateFlow<List<Event>> = repo.events.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val now: StateFlow<Long> = flow {
         while (true) {
@@ -39,24 +44,32 @@ class DispatchViewModel : ViewModel() {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), System.currentTimeMillis())
 
-    private var nextId = _alarms.value.size + 1
+    /** Короткие сообщения о результате действий, показываются тостом. */
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages = _messages.receiveAsFlow()
 
-    fun addAlarm(address: String, incident: Incident, phone: String, note: String): Int {
-        val id = nextId++
-        _alarms.update { listOf(Alarm(id, incident, address.trim(), phone.trim(), note.trim())) + it }
-        return id
+    fun addAlarm(address: String, incident: Incident, phone: String, note: String, onCreated: (Int) -> Unit) {
+        viewModelScope.launch {
+            onCreated(repo.add(Alarm(0, incident, address.trim(), phone.trim(), note.trim())))
+            _messages.send("Вызов создан")
+        }
     }
 
-    fun assign(id: Int, unit: Vehicle) {
-        if (unit.callSign in _alarms.value.busyUnits()) return
-        change(id) { it.copy(status = CallStatus.EN_ROUTE, unit = unit.callSign) }
+    fun editAlarm(id: Int, address: String, incident: Incident, phone: String, note: String) = act("Изменения сохранены") {
+        repo.edit(id) { it.copy(incident = incident, address = address.trim(), phone = phone.trim(), note = note.trim()) }
     }
 
-    fun arrive(id: Int) = change(id) { it.copy(status = CallStatus.ON_SITE) }
+    fun delete(id: Int) = act("Вызов удалён") { repo.delete(id); true }
 
-    fun finish(id: Int) = change(id) { it.copy(status = CallStatus.DONE) }
+    fun assign(id: Int, unit: Vehicle) = act("${unit.callSign} выехала", "Бригада уже занята") { repo.assign(id, unit) }
 
-    private fun change(id: Int, transform: (Alarm) -> Alarm) {
-        _alarms.update { list -> list.map { if (it.id == id) transform(it) else it } }
+    fun recall(id: Int) = act("Бригада отозвана") { repo.recall(id) }
+
+    fun arrive(id: Int) = act("Бригада на месте") { repo.arrive(id) }
+
+    fun finish(id: Int) = act("Вызов завершён") { repo.finish(id) }
+
+    private fun act(ok: String, fail: String = "Действие уже неактуально", action: suspend () -> Boolean) {
+        viewModelScope.launch { _messages.send(if (action()) ok else fail) }
     }
 }

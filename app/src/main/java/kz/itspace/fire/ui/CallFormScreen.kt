@@ -28,33 +28,47 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kz.itspace.fire.model.Alarm
 import kz.itspace.fire.model.Incident
+import kz.itspace.fire.model.addressError
+import kz.itspace.fire.model.countError
+import kz.itspace.fire.model.phoneError
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewCallScreen(onSave: (address: String, incident: Incident, phone: String, note: String) -> Unit, onBack: () -> Unit) {
-    var type by rememberSaveable { mutableIntStateOf(0) }
-    var address by rememberSaveable { mutableStateOf("") }
-    var phone by rememberSaveable { mutableStateOf("") }
-    var count by rememberSaveable { mutableStateOf("1") }
-    var critical by rememberSaveable { mutableStateOf(false) }
-    var note by rememberSaveable { mutableStateOf("") }
+fun CallFormScreen(
+    initial: Alarm?, // null — новый вызов, иначе редактирование
+    onSave: (address: String, incident: Incident, phone: String, note: String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val was = initial?.incident
+    var type by rememberSaveable { mutableIntStateOf(if (was is Incident.Accident) 1 else if (was is Incident.Medical) 2 else 0) }
+    var address by rememberSaveable { mutableStateOf(initial?.address ?: "") }
+    var phone by rememberSaveable { mutableStateOf(initial?.phone ?: "") }
+    var count by rememberSaveable { mutableStateOf(((was as? Incident.Fire)?.floor ?: (was as? Incident.Accident)?.injured ?: 1).toString()) }
+    var critical by rememberSaveable { mutableStateOf((was as? Incident.Medical)?.critical ?: false) }
+    var note by rememberSaveable { mutableStateOf(initial?.note ?: "") }
+    var submitted by rememberSaveable { mutableStateOf(false) } // ошибки показываем после первой попытки сохранить
+    val found = listOf(addressError(address), phoneError(phone), if (type == 2) null else countError(count, isFloor = type == 0))
+    val errors = found.map { it.takeIf { submitted } }
     val types = listOf("🔥 Пожар", "🚗 ДТП", "🚑 Медицина")
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Новый вызов") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(if (initial == null) "Новый вызов" else "Вызов #${initial.id}") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(
             modifier = Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 types.forEachIndexed { index, label ->
-                    FilterChip(selected = type == index, onClick = { type = index }, label = { Text(label) })
+                    FilterChip(selected = type == index, onClick = { type = index }, enabled = initial?.unit == null, label = { Text(label) })
                 }
             }
             OutlinedTextField(
                 value = address,
                 onValueChange = { address = it },
                 label = { Text("Адрес *") },
+                isError = errors[0] != null,
+                supportingText = errors[0]?.let { { Text(it) } },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -62,6 +76,8 @@ fun NewCallScreen(onSave: (address: String, incident: Incident, phone: String, n
                 value = phone,
                 onValueChange = { phone = it },
                 label = { Text("Телефон заявителя") },
+                isError = errors[1] != null,
+                supportingText = errors[1]?.let { { Text(it) } },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier.fillMaxWidth(),
@@ -80,6 +96,8 @@ fun NewCallScreen(onSave: (address: String, incident: Incident, phone: String, n
                     value = count,
                     onValueChange = { count = it.filter(Char::isDigit).take(3) },
                     label = { Text(if (type == 0) "Этаж" else "Пострадавших") },
+                    isError = errors[2] != null,
+                    supportingText = errors[2]?.let { { Text(it) } },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -93,8 +111,9 @@ fun NewCallScreen(onSave: (address: String, incident: Incident, phone: String, n
                 modifier = Modifier.fillMaxWidth(),
             )
             Button(
-                enabled = address.isNotBlank(),
                 onClick = {
+                    submitted = true
+                    if (found.any { it != null }) return@Button
                     val n = count.toIntOrNull() ?: 1
                     val incident = when (type) {
                         0 -> Incident.Fire(floor = n)
@@ -105,7 +124,7 @@ fun NewCallScreen(onSave: (address: String, incident: Incident, phone: String, n
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Создать вызов")
+                Text(if (initial == null) "Создать вызов" else "Сохранить")
             }
         }
     }

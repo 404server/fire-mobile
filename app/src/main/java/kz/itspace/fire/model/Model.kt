@@ -1,5 +1,7 @@
 package kz.itspace.fire.model
 
+import androidx.room.Entity
+import androidx.room.PrimaryKey
 import kotlin.random.Random
 
 enum class CallStatus(val label: String) {
@@ -21,8 +23,9 @@ sealed class Incident(val title: String, val emoji: String) {
     }
 }
 
+@Entity
 data class Alarm(
-    val id: Int,
+    @PrimaryKey(autoGenerate = true) val id: Int,
     val incident: Incident,
     val address: String,
     val phone: String = "",
@@ -59,6 +62,16 @@ fun List<Alarm>.busyUnits(): Set<String> = filter { it.inProgress }.mapNotNull {
 fun formatElapsed(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     return if (s < 3600) "%d:%02d".format(s / 60, s % 60) else "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
+}
+
+// Проверки формы: null — ошибки нет.
+fun addressError(address: String) = if (address.isBlank()) "Укажите адрес" else null
+
+fun phoneError(phone: String) = if (phone.isBlank() || phone.count(Char::isDigit) in 10..12) null else "В номере должно быть 10–12 цифр"
+
+fun countError(count: String, isFloor: Boolean): String? {
+    val n = count.toIntOrNull() ?: return "Введите число"
+    return if (isFloor && n !in 1..200) "Этаж от 1 до 200" else null
 }
 
 object EntityRandomizer {

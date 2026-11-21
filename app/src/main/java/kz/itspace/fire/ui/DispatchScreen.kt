@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -30,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kz.itspace.fire.DispatchViewModel
@@ -64,21 +68,21 @@ fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Int) -> Unit, onNewCall: 
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Ожидают бригаду: $waiting · Свободно бригад: ${vm.units.size - busy.size} из ${vm.units.size}",
-                        fontWeight = FontWeight.Bold,
-                        color = if (waiting > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Stat("$waiting", "ждут", if (waiting > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        Stat("${busy.size}", "в работе", MaterialTheme.colorScheme.onSurface)
+                        Stat("${vm.units.size - busy.size}/${vm.units.size}", "свободно", MaterialTheme.colorScheme.tertiary)
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         vm.units.forEach { unit ->
-                            val free = unit.callSign !in busy
+                            val call = alarms.firstOrNull { it.inProgress && it.unit == unit.callSign }
                             Pill(
-                                "${unit.emoji} ${unit.callSign}",
-                                if (free) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+                                "${unit.emoji} ${unit.callSign}" + (call?.let { " · #${it.id}" } ?: ""),
+                                if (call == null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
                             )
                         }
                     }
@@ -95,10 +99,52 @@ fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Int) -> Unit, onNewCall: 
                 FilterChip(selected = showDone, onClick = { showDone = !showDone }, label = { Text("Показать завершённые") })
             }
             if (visible.isEmpty()) {
-                item { Text("Вызовов нет", Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item {
+                    Text(
+                        when {
+                            alarms.isEmpty() -> "Вызовов пока нет. Нажмите «+ Новый вызов», чтобы принять первый."
+                            query.isNotBlank() -> "По запросу «$query» ничего не найдено"
+                            else -> "Активных вызовов нет. Включите «Показать завершённые», чтобы увидеть архив."
+                        },
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
-            items(visible, key = { it.id }) { alarm ->
-                AlarmCard(alarm, now, onClick = { onOpenCall(alarm.id) })
+            listOf(
+                "Ожидают бригаду" to visible.filter { it.status == CallStatus.NEW },
+                "В работе" to visible.filter { it.inProgress },
+                "Завершённые" to visible.filter { it.status == CallStatus.DONE },
+            ).forEach { (title, group) ->
+                if (group.isEmpty()) return@forEach
+                item(key = title) {
+                    Text(
+                        "${title.uppercase()} · ${group.size}",
+                        Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(group, key = { it.id }) { alarm ->
+                    AlarmCard(alarm, now, onClick = { onOpenCall(alarm.id) }) {
+                        when (alarm.status) {
+                            CallStatus.NEW -> {
+                                val free = vm.units.filter { it.canHandle(alarm.incident) && it.callSign !in busy }
+                                if (free.isEmpty()) Text("Нет свободных бригад для этого вызова", color = MaterialTheme.colorScheme.error)
+                                free.forEach { unit ->
+                                    FilledTonalButton(onClick = { vm.assign(alarm.id, unit) }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("${unit.emoji} ${unit.callSign}") }
+                                }
+                            }
+                            CallStatus.EN_ROUTE -> {
+                                Button(onClick = { vm.arrive(alarm.id) }) { Text("Прибыли") }
+                                OutlinedButton(onClick = { vm.recall(alarm.id) }) { Text("Отозвать") }
+                            }
+                            CallStatus.ON_SITE -> Button(onClick = { vm.finish(alarm.id) }) { Text("Завершить") }
+                            CallStatus.DONE -> {}
+                        }
+                    }
+                }
             }
         }
     }
