@@ -1,14 +1,16 @@
 package kz.itspace.fire
 
-import kz.itspace.fire.model.Alarm
-import kz.itspace.fire.model.CallStatus
-import kz.itspace.fire.model.Incident
-import kz.itspace.fire.data.Converters
+import kz.itspace.fire.data.BrigadeDto
+import kz.itspace.fire.data.CallDto
+import kz.itspace.fire.data.CallStatusDto
+import kz.itspace.fire.data.StationDto
+import kz.itspace.fire.data.TruckDto
 import kz.itspace.fire.model.addressError
-import kz.itspace.fire.model.busyUnits
-import kz.itspace.fire.model.countError
-import kz.itspace.fire.model.phoneError
+import kz.itspace.fire.model.available
+import kz.itspace.fire.model.brigadeCalls
+import kz.itspace.fire.model.busyBrigades
 import kz.itspace.fire.model.formatElapsed
+import kz.itspace.fire.model.phoneError
 import kz.itspace.fire.model.queue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -17,26 +19,32 @@ import org.junit.Test
 
 class ModelTest {
 
-    private fun alarm(id: Int, status: CallStatus, createdAt: Long, unit: String? = null) =
-        Alarm(id, Incident.Fire(1), "пр. Абая, $id", createdAt = createdAt, status = status, unit = unit)
+    private val station = StationDto(1, "ПЧ-1", "ул. Толе би 101")
+    private fun brigade(id: Long, truck: Boolean = true) =
+        BrigadeDto(id, "Расчёт $id", 6, station, if (truck) TruckDto(id, "10$id AAA 02", "АЦ-40", 4000) else null)
 
-    private val alarms = listOf(
-        alarm(1, CallStatus.EN_ROUTE, createdAt = 0, unit = "Пожарная-1"),
-        alarm(2, CallStatus.NEW, createdAt = 200),
-        alarm(3, CallStatus.NEW, createdAt = 100),
-        alarm(4, CallStatus.DONE, createdAt = 50, unit = "Пожарная-2"),
+    private fun call(id: Long, status: CallStatusDto, createdAt: String, vararg brigades: BrigadeDto) =
+        CallDto(id, "пр. Абая, $id", null, "дым", status, brigades.toList(), createdAt)
+
+    private val calls = listOf(
+        call(1, CallStatusDto.DISPATCHED, "2026-12-01T10:00:00Z", brigade(1)),
+        call(2, CallStatusDto.NEW, "2026-12-01T10:05:00.5Z"),
+        call(3, CallStatusDto.NEW, "2026-12-01T10:05:00Z"),
+        call(4, CallStatusDto.CLOSED, "2026-12-01T09:00:00Z", brigade(2)),
     )
 
     @Test
-    fun queueShowsOldestWaitingFirstAndHidesDone() {
-        assertEquals(listOf(3, 2, 1), alarms.queue("", showDone = false).map { it.id })
-        assertEquals(listOf(3, 2, 1, 4), alarms.queue("", showDone = true).map { it.id })
-        assertEquals(listOf(2), alarms.queue("абая, 2", showDone = true).map { it.id })
+    fun queueShowsOldestWaitingFirstAndHidesClosed() {
+        assertEquals(listOf(3L, 2L, 1L), calls.queue("", showDone = false).map { it.id })
+        assertEquals(listOf(3L, 2L, 1L, 4L), calls.queue("", showDone = true).map { it.id })
+        assertEquals(listOf(2L), calls.queue("абая, 2", showDone = true).map { it.id })
     }
 
     @Test
-    fun onlyUnitsOnActiveCallsAreBusy() {
-        assertEquals(setOf("Пожарная-1"), alarms.busyUnits())
+    fun onlyBrigadesOnActiveCallsAreBusyAndBrigadesWithoutTruckCannotGo() {
+        assertEquals(setOf(1L), calls.busyBrigades())
+        assertEquals(mapOf(1L to 1L), calls.brigadeCalls())
+        assertEquals(listOf(2L), listOf(brigade(1), brigade(2), brigade(3, truck = false)).available(calls.busyBrigades()).map { it.id })
     }
 
     @Test
@@ -44,14 +52,7 @@ class ModelTest {
         assertEquals("0:05", formatElapsed(5_000))
         assertEquals("12:34", formatElapsed(754_000))
         assertEquals("1:02:03", formatElapsed(3_723_000))
-    }
-
-    @Test
-    fun incidentSurvivesDatabaseRoundTrip() {
-        val c = Converters()
-        listOf(Incident.Fire(9), Incident.Accident(0), Incident.Medical(true), Incident.Medical(false)).forEach {
-            assertEquals(it, c.stringToIncident(c.incidentToString(it)))
-        }
+        assertEquals("2 д", formatElapsed(2 * 86_400_000L + 5_000))
     }
 
     @Test
@@ -61,8 +62,5 @@ class ModelTest {
         assertNull(phoneError(""))
         assertNull(phoneError("+7 701 123 45 67"))
         assertNotNull(phoneError("123"))
-        assertNotNull(countError("", isFloor = false))
-        assertNotNull(countError("0", isFloor = true))
-        assertNull(countError("0", isFloor = false))
     }
 }

@@ -7,7 +7,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Нейтральный фон, синий для действий; красный/янтарный/зелёный только для статусов.
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1A5FD0),
     primaryContainer = Color(0xFF1A5FD0),

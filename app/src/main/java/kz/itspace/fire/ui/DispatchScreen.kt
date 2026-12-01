@@ -22,126 +22,144 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kz.itspace.fire.DispatchViewModel
 import kz.itspace.fire.R
-import kz.itspace.fire.model.CallStatus
-import kz.itspace.fire.model.busyUnits
+import kz.itspace.fire.data.CallStatusDto
+import kz.itspace.fire.model.active
+import kz.itspace.fire.model.available
+import kz.itspace.fire.model.brigadeCalls
+import kz.itspace.fire.model.busyBrigades
 import kz.itspace.fire.model.queue
+import kz.itspace.fire.model.title
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Int) -> Unit, onNewCall: () -> Unit) {
-    val alarms by vm.alarms.collectAsStateWithLifecycle()
+fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Long) -> Unit, onNewCall: () -> Unit, onCatalog: () -> Unit) {
+    val state by vm.calls.collectAsStateWithLifecycle()
+    val brigades by vm.brigades.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var showDone by rememberSaveable { mutableStateOf(false) }
-
-    val visible = remember(alarms, query, showDone) { alarms.queue(query, showDone) }
-    val busy = remember(alarms) { alarms.busyUnits() }
-    val waiting = alarms.count { it.status == CallStatus.NEW }
+    var pickFor by rememberSaveable { mutableStateOf<Long?>(null) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Диспетчерская 112") },
                 navigationIcon = { Image(painterResource(R.drawable.ic_fire), null, Modifier.padding(horizontal = 8.dp)) },
+                actions = { TextButton(onClick = onCatalog) { Text("Справочник") } },
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = onNewCall) { Text("+ Новый вызов") }
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Stat("$waiting", "ждут", if (waiting > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                        Stat("${busy.size}", "в работе", MaterialTheme.colorScheme.onSurface)
-                        Stat("${vm.units.size - busy.size}/${vm.units.size}", "свободно", MaterialTheme.colorScheme.tertiary)
+        PullToRefreshBox(refreshing, vm::refresh, Modifier.fillMaxSize().padding(padding)) {
+            StateContent(state, vm::refresh, emptyText = null) { calls ->
+                val visible = remember(calls, query, showDone) { calls.queue(query, showDone) }
+                val busy = remember(calls) { calls.busyBrigades() }
+                val free = remember(brigades, busy) { brigades.available(busy) }
+                val waiting = calls.count { it.status == CallStatusDto.NEW }
+                val onCall = remember(calls) { calls.brigadeCalls() }
+
+                calls.firstOrNull { it.id == pickFor }?.let { call ->
+                    BrigadePicker(call, calls, brigades, onDismiss = { pickFor = null }) {
+                        vm.assign(call, it)
+                        pickFor = null
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        vm.units.forEach { unit ->
-                            val call = alarms.firstOrNull { it.inProgress && it.unit == unit.callSign }
-                            Pill(
-                                "${unit.emoji} ${unit.callSign}" + (call?.let { " · #${it.id}" } ?: ""),
-                                if (call == null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Stat("$waiting", "ждут", if (waiting > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                                Stat("${busy.size}", "в работе", MaterialTheme.colorScheme.onSurface)
+                                Stat("${free.size}/${brigades.size}", "свободно", MaterialTheme.colorScheme.tertiary)
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                brigades.forEach { brigade ->
+                                    val suffix = onCall[brigade.id]?.let { " · #$it" } ?: if (brigade.truck == null) " · без машины" else ""
+                                    Pill(
+                                        "🚒 ${brigade.title}$suffix",
+                                        if (brigade in free) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = { Text("Поиск по адресу или описанию") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FilterChip(selected = showDone, onClick = { showDone = !showDone }, label = { Text("Показать завершённые") })
+                    }
+                    if (visible.isEmpty()) {
+                        item {
+                            Text(
+                                when {
+                                    calls.isEmpty() -> "Вызовов пока нет. Нажмите «+ Новый вызов», чтобы принять первый."
+                                    query.isNotBlank() -> "По запросу «$query» ничего не найдено"
+                                    else -> "Активных вызовов нет. Включите «Показать завершённые», чтобы увидеть архив."
+                                },
+                                Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
-                }
-            }
-            item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Поиск по адресу или типу") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FilterChip(selected = showDone, onClick = { showDone = !showDone }, label = { Text("Показать завершённые") })
-            }
-            if (visible.isEmpty()) {
-                item {
-                    Text(
-                        when {
-                            alarms.isEmpty() -> "Вызовов пока нет. Нажмите «+ Новый вызов», чтобы принять первый."
-                            query.isNotBlank() -> "По запросу «$query» ничего не найдено"
-                            else -> "Активных вызовов нет. Включите «Показать завершённые», чтобы увидеть архив."
-                        },
-                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            listOf(
-                "Ожидают бригаду" to visible.filter { it.status == CallStatus.NEW },
-                "В работе" to visible.filter { it.inProgress },
-                "Завершённые" to visible.filter { it.status == CallStatus.DONE },
-            ).forEach { (title, group) ->
-                if (group.isEmpty()) return@forEach
-                item(key = title) {
-                    Text(
-                        "${title.uppercase()} · ${group.size}",
-                        Modifier.padding(top = 4.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                items(group, key = { it.id }) { alarm ->
-                    AlarmCard(alarm, now, onClick = { onOpenCall(alarm.id) }) {
-                        when (alarm.status) {
-                            CallStatus.NEW -> {
-                                val free = vm.units.filter { it.canHandle(alarm.incident) && it.callSign !in busy }
-                                if (free.isEmpty()) Text("Нет свободных бригад для этого вызова", color = MaterialTheme.colorScheme.error)
-                                free.forEach { unit ->
-                                    FilledTonalButton(onClick = { vm.assign(alarm.id, unit) }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("${unit.emoji} ${unit.callSign}") }
+                    listOf(
+                        "Ожидают бригаду" to visible.filter { it.status == CallStatusDto.NEW },
+                        "В работе" to visible.filter { it.active },
+                        "Завершённые" to visible.filter { it.status == CallStatusDto.CLOSED },
+                    ).forEach { (title, group) ->
+                        if (group.isEmpty()) return@forEach
+                        item(key = title) {
+                            Text(
+                                "${title.uppercase()} · ${group.size}",
+                                Modifier.padding(top = 4.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        items(group, key = { it.id }) { call ->
+                            CallCard(call, now, onClick = { onOpenCall(call.id) }) {
+                                when (call.status) {
+                                    CallStatusDto.NEW -> {
+                                        if (free.isEmpty()) Text("Нет свободных бригад", color = MaterialTheme.colorScheme.error)
+                                        else FilledTonalButton(onClick = { pickFor = call.id }) { Text("🚒 Назначить бригаду") }
+                                    }
+                                    CallStatusDto.DISPATCHED -> {
+                                        Button(onClick = { vm.arrive(call.id) }) { Text("Прибыли") }
+                                        OutlinedButton(onClick = { vm.recall(call) }) { Text("Отозвать") }
+                                    }
+                                    CallStatusDto.ON_SCENE -> Button(onClick = { vm.finish(call.id) }) { Text("Завершить") }
+                                    CallStatusDto.CLOSED -> {}
                                 }
                             }
-                            CallStatus.EN_ROUTE -> {
-                                Button(onClick = { vm.arrive(alarm.id) }) { Text("Прибыли") }
-                                OutlinedButton(onClick = { vm.recall(alarm.id) }) { Text("Отозвать") }
-                            }
-                            CallStatus.ON_SITE -> Button(onClick = { vm.finish(alarm.id) }) { Text("Завершить") }
-                            CallStatus.DONE -> {}
                         }
                     }
                 }

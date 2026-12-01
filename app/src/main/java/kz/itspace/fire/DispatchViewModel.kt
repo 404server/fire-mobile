@@ -1,41 +1,37 @@
 package kz.itspace.fire
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kz.itspace.fire.data.AlarmRepository
-import kz.itspace.fire.data.AppDatabase
-import kz.itspace.fire.data.Event
-import kz.itspace.fire.model.Alarm
-import kz.itspace.fire.model.Ambulance
-import kz.itspace.fire.model.FireTruck
-import kz.itspace.fire.model.Incident
-import kz.itspace.fire.model.Vehicle
+import kz.itspace.fire.data.BrigadeDto
+import kz.itspace.fire.data.CallDto
+import kz.itspace.fire.data.CallRequest
+import kz.itspace.fire.data.CallStatusDto
+import kz.itspace.fire.data.FireRepository
+import kz.itspace.fire.model.title
 import kotlin.time.Duration.Companion.milliseconds
 
-class DispatchViewModel(app: Application) : AndroidViewModel(app) {
+class DispatchViewModel(private val repo: FireRepository = FireRepository()) : ViewModel() {
 
-    private val repo = AlarmRepository(AppDatabase.get(app).dao())
+    private val _calls = MutableStateFlow<UiState<List<CallDto>>>(UiState.Loading)
+    val calls: StateFlow<UiState<List<CallDto>>> = _calls.asStateFlow()
 
-    val units: List<Vehicle> = listOf(
-        FireTruck("Пожарная-1"),
-        FireTruck("Пожарная-2"),
-        Ambulance("Скорая-1"),
-        Ambulance("Скорая-2"),
-    )
+    private val _brigades = MutableStateFlow<List<BrigadeDto>>(emptyList())
+    val brigades: StateFlow<List<BrigadeDto>> = _brigades.asStateFlow()
 
-    val alarms: StateFlow<List<Alarm>> = repo.alarms.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    /** История всех вызовов, новые сверху. */
-    val events: StateFlow<List<Event>> = repo.events.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
     val now: StateFlow<Long> = flow {
         while (true) {
@@ -44,32 +40,85 @@ class DispatchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), System.currentTimeMillis())
 
-    /** Короткие сообщения о результате действий, показываются тостом. */
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
-    fun addAlarm(address: String, incident: Incident, phone: String, note: String, onCreated: (Int) -> Unit) {
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        if (_calls.value is UiState.Error) _calls.value = UiState.Loading
         viewModelScope.launch {
-            onCreated(repo.add(Alarm(0, incident, address.trim(), phone.trim(), note.trim())))
-            _messages.send("Вызов создан")
+            _refreshing.value = true
+            try {
+                _brigades.value = repo.brigades()
+                _calls.value = UiState.Success(repo.calls())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_calls.value is UiState.Success) _messages.send("Не удалось обновить: ${e.reason()}")
+                else _calls.value = UiState.Error(e.reason())
+            } finally {
+                _refreshing.value = false
+            }
         }
     }
 
-    fun editAlarm(id: Int, address: String, incident: Incident, phone: String, note: String) = act("Изменения сохранены") {
-        repo.edit(id) { it.copy(incident = incident, address = address.trim(), phone = phone.trim(), note = note.trim()) }
+    fun add(address: String, phone: String, description: String, onCreated: (Long) -> Unit) = act("Вызов создан") {
+        val call = repo.create(CallRequest(address.trim(), phone.trim().ifBlank { null }, description.trim().ifBlank { null }))
+        save(call)
+        onCreated(call.id)
     }
 
-    fun delete(id: Int) = act("Вызов удалён") { repo.delete(id); true }
+    fun edit(call: CallDto, address: String, phone: String, description: String) = act("Изменения сохранены") {
+        save(repo.update(call.id, call.request(address.trim(), phone.trim().ifBlank { null }, description.trim().ifBlank { null })))
+    }
 
-    fun assign(id: Int, unit: Vehicle) = act("${unit.callSign} выехала", "Бригада уже занята") { repo.assign(id, unit) }
+    fun assign(call: CallDto, picked: List<BrigadeDto>) = act(picked.singleOrNull()?.let { "${it.title} выехала" } ?: "Выехали бригады: ${picked.size}") {
+        val status = if (call.status == CallStatusDto.NEW) CallStatusDto.DISPATCHED else call.status
+        save(repo.update(call.id, call.request(status = status, brigadeIds = call.brigadeIds() + picked.map { it.id })))
+    }
 
-    fun recall(id: Int) = act("Бригада отозвана") { repo.recall(id) }
+    fun recall(call: CallDto) = act("Бригады отозваны") {
+        save(repo.update(call.id, call.request(status = CallStatusDto.NEW, brigadeIds = emptySet())))
+    }
 
-    fun arrive(id: Int) = act("Бригада на месте") { repo.arrive(id) }
+    fun arrive(id: Long) = act("Бригада на месте") { save(repo.setStatus(id, CallStatusDto.ON_SCENE)) }
 
-    fun finish(id: Int) = act("Вызов завершён") { repo.finish(id) }
+    fun finish(id: Long) = act("Вызов завершён") { save(repo.setStatus(id, CallStatusDto.CLOSED)) }
 
-    private fun act(ok: String, fail: String = "Действие уже неактуально", action: suspend () -> Boolean) {
-        viewModelScope.launch { _messages.send(if (action()) ok else fail) }
+    fun delete(id: Long) = act("Вызов удалён") {
+        repo.delete(id)
+        _calls.update { state -> if (state is UiState.Success) UiState.Success(state.data.filter { it.id != id }) else state }
+    }
+
+    private fun save(call: CallDto) = _calls.update { state ->
+        if (state is UiState.Success) UiState.Success(state.data.filter { it.id != call.id } + call) else state
+    }
+
+    private fun act(ok: String, action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+                _messages.send(ok)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.send("Ошибка: ${e.reason()}")
+            }
+        }
     }
 }
+
+private fun CallDto.brigadeIds() = brigades.map { it.id }.toSet()
+
+private fun CallDto.request(
+    address: String = this.address,
+    phone: String? = callerPhone,
+    description: String? = this.description,
+    status: CallStatusDto = this.status,
+    brigadeIds: Set<Long> = brigadeIds(),
+) = CallRequest(address, phone, description, status, brigadeIds)
+
+private fun Exception.reason() = message ?: javaClass.simpleName
