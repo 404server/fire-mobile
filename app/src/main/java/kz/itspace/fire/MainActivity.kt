@@ -55,7 +55,6 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     merge(dispatchVm.messages, catalogVm.messages).collect { toast(it) }
                 }
-                // Вход/выход/истечение токена: сбрасываем стек и уводим на подходящий экран.
                 LaunchedEffect(Unit) {
                     authVm.loggedIn.drop(1).collect { now ->
                         if (!now && authVm.sessionExpired) toast("Сессия истекла, войдите снова")
@@ -64,7 +63,6 @@ class MainActivity : ComponentActivity() {
                 }
                 NotificationPermission(loggedIn)
 
-                /** Защищённые экраны: без сессии вместо них показывается вход. */
                 val restricted: @Composable (@Composable () -> Unit) -> Unit = { content ->
                     if (loggedIn) content() else LoginScreen(authVm, onGuest = { nav.resetTo("catalog") })
                 }
@@ -131,7 +129,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Android 13+: разрешение на уведомления спрашиваем после входа — гостю уведомления не нужны. */
     @Composable
     private fun NotificationPermission(loggedIn: Boolean) {
         val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

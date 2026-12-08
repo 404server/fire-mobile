@@ -34,7 +34,6 @@ class AuthRepository(private val api: FireApi, private val session: Session) {
     fun logout() = session.save(null)
 }
 
-/** Справочник (части, машины, бригады) — публичные данные, доступны гостю. Источник истины для UI — Room. */
 class CatalogRepository(private val api: FireApi, private val dao: FireDao, private val sockets: Sockets) {
     val stations = dao.stations().map { list -> list.map { it.toDomain() } }
     val trucks = dao.trucks().map { list -> list.map { it.toDomain() } }
@@ -42,10 +41,6 @@ class CatalogRepository(private val api: FireApi, private val dao: FireDao, priv
 
     private val _busy = MutableStateFlow<Map<Long, Busy>>(emptyMap())
 
-    /**
-     * Какие бригады сейчас на вызовах — из публичного сокета /ws/brigades (доступен гостю).
-     * Это «живое» состояние на секунды, поэтому в Room его не кладём.
-     */
     val busy: StateFlow<Map<Long, Busy>> = _busy.asStateFlow()
 
     suspend fun listenBusy(onState: (Boolean) -> Unit): Nothing = sockets.keep("ws/brigades", onState) { msg ->
@@ -58,7 +53,6 @@ class CatalogRepository(private val api: FireApi, private val dao: FireDao, priv
     @Volatile
     private var lastRefresh = 0L
 
-    /** Справочник меняется редко: без force не ходим в сеть чаще раза в минуту. */
     suspend fun refresh(force: Boolean) {
         if (!force && System.currentTimeMillis() - lastRefresh < 60_000) return
         coroutineScope {
@@ -71,7 +65,6 @@ class CatalogRepository(private val api: FireApi, private val dao: FireDao, priv
     }
 }
 
-/** Вызовы — только для авторизованных. Офлайн-создание кладёт вызов в очередь, SyncWorker отправит его позже. */
 class CallRepository(
     private val api: FireApi,
     private val dao: FireDao,
@@ -80,10 +73,6 @@ class CallRepository(
 ) {
     val calls: Flow<List<Call>> = dao.calls().map { list -> list.map { it.toDomain() } }
 
-    /**
-     * Тянет вызовы с сервера в Room. Возвращает вызовы, которых в кэше раньше не было
-     * (при первой загрузке — пусто, иначе уведомили бы обо всём архиве).
-     */
     suspend fun refresh(): List<Call> {
         val known = dao.syncedCallIds().toSet()
         val remote = api.calls().content
@@ -92,10 +81,6 @@ class CallRepository(
         return remote.filter { it.id !in known }.map { it.toCall() }
     }
 
-    /**
-     * Живые изменения вызовов по /ws/calls: сервер присылает вызов целиком, пишем его в Room,
-     * экран обновляется через Flow. [onReconnect] — догрузить то, что пропустили, пока не было связи.
-     */
     suspend fun listen(onState: (Boolean) -> Unit, onReconnect: suspend () -> Unit): Nothing {
         var opened = false
         sockets.keep("ws/calls", onState) { msg ->
@@ -112,7 +97,6 @@ class CallRepository(
         }
     }
 
-    /** @return id созданного вызова и флаг «сохранён офлайн». */
     suspend fun create(address: String, phone: String?, description: String?): Pair<Long, Boolean> = try {
         val dto = api.createCall(CallRequest(address, phone, description))
         dao.save(listOf(dto).toRows())
@@ -124,7 +108,6 @@ class CallRepository(
         tempId to true
     }
 
-    /** Отправляет офлайн-вызовы. Возвращает те, что сервер принял. */
     suspend fun pushPending(): List<Call> = dao.pendingCalls().map { local ->
         val dto = api.createCall(CallRequest(local.address, local.callerPhone, local.description))
         dao.replacePending(local.id, listOf(dto).toRows())
@@ -140,9 +123,7 @@ class CallRepository(
         dao.deleteCall(call.id)
     }
 
-    /** При выходе удаляем чужие для следующего пользователя данные. */
     suspend fun clear() = dao.deleteAllCalls()
 
-    /** Для уведомлений: бригады не нужны, полная версия придёт из Room. */
     private fun CallDto.toCall() = Call(id, address, callerPhone, description, status, emptyList(), toEntity().createdAt)
 }

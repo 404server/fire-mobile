@@ -19,12 +19,6 @@ import retrofit2.HttpException
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/**
- * Фоновая синхронизация:
- * 1) отправляет вызовы, созданные без сети;
- * 2) подтягивает свежие вызовы в Room и уведомляет о новых, ожидающих бригаду.
- * Запускается раз в 15 минут и сразу после офлайн-создания вызова — только при наличии сети.
- */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -45,7 +39,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             Result.retry()
         } catch (e: HttpException) {
             when {
-                e.code() == 401 -> Result.success() // сессия сброшена, синхронизировать нечего
+                e.code() == 401 -> Result.success()
                 runAttemptCount < MAX_ATTEMPTS -> Result.retry()
                 else -> {
                     Notifier.show(app, FAILURE_ID, "Не удалось синхронизировать вызовы", e.userMessage())

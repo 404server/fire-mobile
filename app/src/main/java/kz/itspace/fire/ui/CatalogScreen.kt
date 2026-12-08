@@ -146,7 +146,6 @@ private fun BrigadeList(brigades: List<Brigade>, busy: Map<Long, Busy>) {
     }
 }
 
-/** Карточка в стиле очереди: цветная полоса слева — статус бригады (свободна / выехала / на месте / без машины). */
 @Composable
 private fun BrigadeCard(brigade: Brigade, busy: Busy?) {
     val truck = brigade.truck

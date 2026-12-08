@@ -47,7 +47,6 @@ object Notifier {
         try {
             NotificationManagerCompat.from(context).notify(id, notification)
         } catch (_: SecurityException) {
-            // разрешение отозвали между проверкой и показом
         }
     }
 }

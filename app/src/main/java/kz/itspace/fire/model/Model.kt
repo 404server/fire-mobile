@@ -1,14 +1,11 @@
 package kz.itspace.fire.model
 
-// Доменные модели: с ними работают ViewModel и UI. DTO сети — в data/remote, сущности Room — в data/local.
-
 data class Station(val id: Long, val name: String, val address: String)
 
 data class Truck(val id: Long, val plateNumber: String, val model: String, val waterCapacity: Int)
 
 data class Brigade(val id: Long, val name: String, val crewSize: Int, val station: Station, val truck: Truck?)
 
-/** Бригада на вызове [callId] на этапе [status] (из сокета /ws/brigades). */
 data class Busy(val callId: Long, val status: CallStatus)
 
 enum class CallStatus(val label: String) { NEW("Новый"), DISPATCHED("Выехали"), ON_SCENE("На месте"), CLOSED("Закрыт") }
@@ -21,7 +18,6 @@ data class Call(
     val status: CallStatus,
     val brigades: List<Brigade>,
     val createdMillis: Long,
-    /** Создан без сети и ждёт отправки на сервер (SyncWorker). */
     val pending: Boolean = false,
 )
 
@@ -34,7 +30,6 @@ data class User(val id: Long, val username: String, val role: String, val privil
     val canDelete get() = "CALL_DELETE" in privileges
 }
 
-/** Номер для UI: у офлайн-вызова настоящего номера ещё нет. */
 val Call.number get() = if (pending) "(не отправлен)" else "#$id"
 
 val Call.active get() = status == CallStatus.DISPATCHED || status == CallStatus.ON_SCENE
@@ -65,7 +60,6 @@ fun addressError(address: String) = if (address.isBlank()) "Укажите ад�
 
 fun phoneError(phone: String) = if (phone.isBlank() || phone.count(Char::isDigit) in 10..12) null else "В номере должно быть 10–12 цифр"
 
-// Те же ограничения, что в AuthRequest на бэкенде (@Size(min = 3, max = 50), @Size(min = 6, max = 100)).
 fun usernameError(username: String) = if (username.trim().length in 3..50) null else "Логин: от 3 до 50 символов"
 
 fun passwordError(password: String) = if (password.length in 6..100) null else "Пароль: от 6 до 100 символов"

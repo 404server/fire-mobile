@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Адрес API берётся из local.properties (api.url=...), по умолчанию — хост-машина из эмулятора.
 val apiUrl: String = rootProject.file("local.properties").takeIf { it.exists() }
     ?.readLines()?.firstOrNull { it.startsWith("api.url=") }?.substringAfter("=")?.trim()
     ?: "http://10.0.2.2:8080/"

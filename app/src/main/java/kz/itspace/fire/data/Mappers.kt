@@ -21,8 +21,6 @@ import kz.itspace.fire.model.User
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-// DTO (сеть) → Entity (Room) → доменная модель (UI).
-
 fun StationDto.toEntity() = StationEntity(id, name, address)
 fun TruckDto.toEntity() = TruckEntity(id, plateNumber, model, waterCapacity)
 fun BrigadeDto.toEntity() = BrigadeEntity(id, name, crewSize, station.id, truck?.id)
@@ -30,7 +28,6 @@ fun BrigadeDto.toEntity() = BrigadeEntity(id, name, crewSize, station.id, truck?
 @OptIn(ExperimentalTime::class)
 fun CallDto.toEntity() = CallEntity(id, address, callerPhone, description, status, Instant.parse(createdAt).toEpochMilliseconds())
 
-/** Бригады приходят внутри вызова целиком — сохраняем и их, чтобы не нарушить внешние ключи. */
 fun catalogRows(stations: List<StationDto>, trucks: List<TruckDto>, brigades: List<BrigadeDto>) = Rows(
     stations = (stations + brigades.map { it.station }).distinctBy { it.id }.map { it.toEntity() },
     trucks = (trucks + brigades.mapNotNull { it.truck }).distinctBy { it.id }.map { it.toEntity() },

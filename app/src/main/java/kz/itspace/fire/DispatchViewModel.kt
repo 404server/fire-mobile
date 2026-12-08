@@ -33,7 +33,6 @@ class DispatchViewModel(
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
     private val error = MutableStateFlow<String?>(null)
 
-    /** UI читает вызовы только из Room: любая запись в базу (сеть, воркер, офлайн) сразу видна на экране. */
     val calls: StateFlow<UiState<List<Call>>> = cachedState(repo.calls, _refreshing, error)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
 
@@ -52,13 +51,8 @@ class DispatchViewModel(
 
     private val _connected = MutableStateFlow(false)
 
-    /** Есть ли живое соединение /ws/calls (точка в заголовке очереди). */
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    /**
-     * Пока экран виден: загрузить свежие вызовы, затем слушать сокет. Изменения других диспетчеров
-     * приходят сразу; после переподключения тихо догружаем пропущенное.
-     */
     suspend fun listen(): Nothing {
         refresh()
         repo.listen(onState = { _connected.value = it }, onReconnect = { refresh(silent = true) })
@@ -66,14 +60,12 @@ class DispatchViewModel(
 
     private var refreshJob: Job? = null
 
-    /** Открытие экрана, pull-to-refresh (force = true), догрузка после переподключения сокета (silent = true). */
     fun refresh(force: Boolean = false, silent: Boolean = false) {
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             if (!silent) _refreshing.value = true
             try {
                 catalog.refresh(force)
-                // Сеть есть — заодно отправляем офлайн-вызовы, не дожидаясь SyncWorker.
                 val sent = repo.pushPending()
                 if (sent.isNotEmpty()) _messages.send("Отправлено вызовов, созданных без сети: ${sent.size}")
                 repo.refresh()

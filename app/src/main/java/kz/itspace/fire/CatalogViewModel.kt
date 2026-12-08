@@ -30,19 +30,16 @@ class CatalogViewModel(private val repo: CatalogRepository = App.instance.catalo
     val stations: StateFlow<UiState<List<Station>>> = repo.stations.state()
     val trucks: StateFlow<UiState<List<Truck>>> = repo.trucks.state()
 
-    /** Какие бригады на вызовах сейчас — по сокету, обновляется в реальном времени. */
     val busy = repo.busy
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    /** Пока экран виден: обновить справочник из сети (в Room) и слушать статусы бригад. */
     suspend fun listen(): Nothing {
         refresh()
         repo.listenBusy { _connected.value = it }
     }
 
-    /** Вызывается при каждом открытии экрана; без force репозиторий сам решит, нужен ли запрос. */
     fun refresh(force: Boolean = false) {
         if (_refreshing.value) return
         viewModelScope.launch {

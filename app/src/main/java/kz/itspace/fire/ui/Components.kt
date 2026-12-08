@@ -254,7 +254,6 @@ fun BackButton(onBack: () -> Unit) {
     }
 }
 
-/** Пока экран виден (STARTED), выполняет [block]; в фоне отменяет — сокет не держится зря. */
 @Composable
 fun WhileVisible(block: suspend () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -263,7 +262,6 @@ fun WhileVisible(block: suspend () -> Unit) {
     }
 }
 
-/** Индикатор живого соединения: зелёная точка «онлайн» или серая «нет связи». */
 @Composable
 fun LiveDot(connected: Boolean) {
     val color = if (connected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline
@@ -273,7 +271,6 @@ fun LiveDot(connected: Boolean) {
     }
 }
 
-/** Статус бригады для справочника: свободна, без машины или этап вызова. */
 @Composable
 fun BrigadeStatus(hasTruck: Boolean, busy: kz.itspace.fire.model.Busy?) = when {
     busy != null -> Pill("${busy.status.label} · вызов #${busy.callId}", busy.status.color())

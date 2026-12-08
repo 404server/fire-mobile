@@ -90,7 +90,6 @@ fun CallScreen(vm: DispatchViewModel, id: Long, canDelete: Boolean, onEdit: () -
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     if (call != null && !call.pending) TextButton(onClick = onEdit) { Text("Изменить") }
-                    // Удаление — привилегия CALL_DELETE (роль ADMIN); свой неотправленный вызов можно удалить всегда.
                     if (call != null && (canDelete || call.pending)) {
                         TextButton(onClick = { confirmDelete = true }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
                     }

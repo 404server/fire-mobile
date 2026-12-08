@@ -38,7 +38,6 @@ data class BrigadeEntity(@PrimaryKey val id: Long, val name: String, val crewSiz
 
 @Entity(tableName = "fire_call")
 data class CallEntity(
-    /** id с сервера; у офлайн-вызовов временный отрицательный id до синхронизации. */
     @PrimaryKey val id: Long,
     val address: String,
     val callerPhone: String?,
@@ -48,7 +47,6 @@ data class CallEntity(
     val pending: Boolean = false,
 )
 
-/** Связь many-to-many «вызов ↔ бригады» (на сервере — таблица call_brigade). */
 @Entity(
     tableName = "call_brigade",
     primaryKeys = ["callId", "brigadeId"],
@@ -77,7 +75,6 @@ data class CallWithBrigades(
     val brigades: List<BrigadeWithDetails>,
 )
 
-/** Набор строк, который пишется в базу одной транзакцией. */
 data class Rows(
     val stations: List<StationEntity> = emptyList(),
     val trucks: List<TruckEntity> = emptyList(),
@@ -122,7 +119,6 @@ interface FireDao {
     @Query("DELETE FROM fire_call WHERE id = :id") suspend fun deleteCall(id: Long)
     @Query("DELETE FROM fire_call") suspend fun deleteAllCalls()
 
-    /** Upsert (а не REPLACE): REPLACE делает DELETE+INSERT и каскадно стёр бы связи. */
     @Transaction
     suspend fun save(rows: Rows) {
         upsertStations(rows.stations)
@@ -133,7 +129,6 @@ interface FireDao {
         upsertRefs(rows.refs)
     }
 
-    /** Полная синхронизация справочника: всё, чего больше нет на сервере, удаляется. */
     @Transaction
     suspend fun replaceCatalog(rows: Rows) {
         save(rows)
@@ -142,14 +137,12 @@ interface FireDao {
         deleteStationsExcept(rows.stations.map { it.id })
     }
 
-    /** Полная синхронизация вызовов; неотправленные офлайн-вызовы не трогаем. */
     @Transaction
     suspend fun replaceCalls(rows: Rows) {
         save(rows)
         deleteSyncedCallsExcept(rows.calls.map { it.id })
     }
 
-    /** Офлайн-вызов принят сервером: временная запись заменяется настоящей. */
     @Transaction
     suspend fun replacePending(tempId: Long, rows: Rows) {
         deleteCall(tempId)
@@ -165,7 +158,6 @@ abstract class FireDb : RoomDatabase() {
     abstract fun dao(): FireDao
 
     companion object {
-        /** v1 → v2: появилась очередь офлайн-вызовов (столбец pending). Кэш и неотправленные вызовы сохраняются. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE fire_call ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")

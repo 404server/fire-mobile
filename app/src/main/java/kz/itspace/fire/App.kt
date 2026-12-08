@@ -11,7 +11,6 @@ import kz.itspace.fire.data.remote.Sockets
 import kz.itspace.fire.work.Notifier
 import kz.itspace.fire.work.SyncWorker
 
-/** Ручной DI: один экземпляр каждого репозитория на процесс. */
 class App : Application() {
 
     val session by lazy { Session(this) }

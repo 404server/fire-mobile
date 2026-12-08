@@ -19,8 +19,6 @@ import retrofit2.http.Query
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-// DTO — ровно то, что отдаёт Fire Dispatch API (Spring Boot, репозиторий fire-system).
-
 data class StationDto(val id: Long, val name: String, val address: String)
 
 data class TruckDto(val id: Long, val plateNumber: String, val model: String, val waterCapacity: Int)
@@ -37,7 +35,6 @@ data class CallDto(
     val createdAt: String,
 )
 
-/** Spring PagedModel: `{ "content": [...], "page": {...} }`. */
 data class PageDto<T>(val content: List<T>)
 
 data class CallRequest(
@@ -91,10 +88,8 @@ interface FireApi {
     suspend fun trucks(@Query("size") size: Int = PAGE_SIZE): PageDto<TruckDto>
 
     companion object {
-        // ponytail: одна большая страница вместо пагинации — у диспетчерской сотни записей, не тысячи.
         const val PAGE_SIZE = 500
 
-        /** Один OkHttpClient на приложение: им пользуются и Retrofit, и WebSocket. */
         fun client(session: Session): OkHttpClient =
             OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
@@ -105,7 +100,6 @@ interface FireApi {
                         .apply { if (token != null) header("Authorization", "Bearer $token") }
                         .build()
                     val response = chain.proceed(request)
-                    // Токен истёк или отозван — сбрасываем сессию, UI сам уведёт на экран входа.
                     if (response.code == 401 && token != null) session.expire(token)
                     response
                 }
@@ -121,7 +115,6 @@ interface FireApi {
     }
 }
 
-/** Понятное пользователю сообщение для любой ошибки сети/API. */
 fun Throwable.userMessage(): String = when (this) {
     is IOException -> "Нет связи с сервером"
     is HttpException -> when (code()) {
@@ -133,7 +126,6 @@ fun Throwable.userMessage(): String = when (this) {
     else -> message ?: javaClass.simpleName
 }
 
-/** Бэкенд отвечает в формате RFC 7807 (ProblemDetail): берём поле `detail`. */
 internal fun problemDetail(body: String?): String? = runCatching {
     JsonParser.parseString(body).asJsonObject.get("detail").asString
 }.getOrNull()?.takeIf { it.isNotBlank() }

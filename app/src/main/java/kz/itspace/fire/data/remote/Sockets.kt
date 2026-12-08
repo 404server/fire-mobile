@@ -1,5 +1,6 @@
 package kz.itspace.fire.data.remote
 
+import android.util.Log
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -16,12 +17,8 @@ import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
-// События сервера (см. fire-system: CallSocketHandler, BrigadeSocketHandler).
-
-/** /ws/calls: {"type":"SAVED","id":1,"call":{...}} или {"type":"DELETED","id":1}. */
 data class CallEventDto(val type: String, val id: Long, val call: CallDto?)
 
-/** /ws/brigades: {"type":"BRIGADES","busy":[{"brigadeId":1,"callId":5,"status":"DISPATCHED"}]}. */
 data class BrigadesEventDto(val type: String, val busy: List<BusyDto>)
 
 data class BusyDto(val brigadeId: Long, val callId: Long, val status: CallStatus)
@@ -33,7 +30,6 @@ sealed interface SocketMessage {
 
 class Sockets(http: OkHttpClient) {
 
-    // У WebSocket нет таймаута чтения: живость соединения проверяют ping-кадры.
     private val client = http.newBuilder()
         .readTimeout(0, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
@@ -43,33 +39,37 @@ class Sockets(http: OkHttpClient) {
 
     val gson = Gson()
 
-    /** Одно подключение. Токен добавляет тот же интерцептор, что и для REST. */
+    private fun log(path: String, msg: String) {
+        if (BuildConfig.DEBUG) Log.d("Sockets", "$path: $msg")
+    }
+
     fun open(path: String): Flow<SocketMessage> = callbackFlow {
+        log(path, "connecting to $base$path")
         val socket = client.newWebSocket(Request.Builder().url(base + path).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                log(path, "open (${response.code})")
                 trySend(SocketMessage.Open)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                log(path, "<- $text")
                 trySend(SocketMessage.Text(text))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                log(path, "closing $code $reason")
                 webSocket.close(1000, null)
                 close()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                log(path, "failure ${response?.code ?: ""} $t")
                 close(t)
             }
         })
         awaitClose { socket.cancel() }
     }
 
-    /**
-     * Держит подключение, пока жива корутина: после обрыва переподключается
-     * с паузой 1, 2, 4 … 30 секунд. [onState] сообщает, есть ли сейчас живое соединение.
-     */
     suspend fun keep(path: String, onState: (Boolean) -> Unit, handle: suspend (SocketMessage) -> Unit): Nothing {
         var attempt = 0
         try {
@@ -85,7 +85,6 @@ class Sockets(http: OkHttpClient) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // обрыв или сервер недоступен — переподключимся ниже
                 }
                 onState(false)
                 delay((1L shl attempt.coerceAtMost(5)).coerceAtMost(30).seconds)

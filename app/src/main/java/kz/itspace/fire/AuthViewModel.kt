@@ -33,7 +33,6 @@ class AuthViewModel(
     private val _profile = MutableStateFlow<UiState<User>>(UiState.Loading)
     val profile: StateFlow<UiState<User>> = _profile.asStateFlow()
 
-    /** Сессия закончилась не по кнопке «Выйти», а потому что сервер ответил 401. */
     val sessionExpired get() = auth.expired
 
     init {

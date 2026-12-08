@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** JWT в SharedPreferences: сессия переживает перезапуск приложения. */
 class Session(context: Context) {
 
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
@@ -14,7 +13,6 @@ class Session(context: Context) {
     private val _token = MutableStateFlow(prefs.getString(KEY, null))
     val token: StateFlow<String?> = _token.asStateFlow()
 
-    /** true, если последний выход был не по кнопке, а из-за 401 от сервера. */
     @Volatile
     var expired = false
         private set
