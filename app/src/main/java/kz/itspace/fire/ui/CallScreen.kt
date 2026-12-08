@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,16 +36,16 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kz.itspace.fire.DispatchViewModel
 import kz.itspace.fire.UiState
-import kz.itspace.fire.data.CallStatusDto
+import kz.itspace.fire.model.CallStatus
 import kz.itspace.fire.model.available
 import kz.itspace.fire.model.busyBrigades
-import kz.itspace.fire.model.createdMillis
 import kz.itspace.fire.model.formatElapsed
+import kz.itspace.fire.model.number
 import kz.itspace.fire.model.title
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CallScreen(vm: DispatchViewModel, id: Long, onEdit: () -> Unit, onBack: () -> Unit) {
+fun CallScreen(vm: DispatchViewModel, id: Long, canDelete: Boolean, onEdit: () -> Unit, onBack: () -> Unit) {
     val state by vm.calls.collectAsStateWithLifecycle()
     val brigades by vm.brigades.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
@@ -53,6 +54,7 @@ fun CallScreen(vm: DispatchViewModel, id: Long, onEdit: () -> Unit, onBack: () -
     val free = remember(calls, brigades) { brigades.available(calls.busyBrigades()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    WhileVisible { vm.listen() }
     val context = LocalContext.current
 
     if (picking && call != null) {
@@ -70,10 +72,10 @@ fun CallScreen(vm: DispatchViewModel, id: Long, onEdit: () -> Unit, onBack: () -
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Удалить вызов #$id?") },
+            title = { Text("Удалить вызов ${call?.number.orEmpty()}?") },
             text = { Text("Вызов будет удалён с сервера без возможности восстановления.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; vm.delete(id); onBack() }) {
+                TextButton(onClick = { confirmDelete = false; call?.let(vm::delete); onBack() }) {
                     Text("Удалить", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -84,11 +86,12 @@ fun CallScreen(vm: DispatchViewModel, id: Long, onEdit: () -> Unit, onBack: () -
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Вызов #$id") },
+                title = { Text("Вызов ${call?.number.orEmpty()}") },
                 navigationIcon = { BackButton(onBack) },
                 actions = {
-                    if (call != null) {
-                        TextButton(onClick = onEdit) { Text("Изменить") }
+                    if (call != null && !call.pending) TextButton(onClick = onEdit) { Text("Изменить") }
+                    // Удаление — привилегия CALL_DELETE (роль ADMIN); свой неотправленный вызов можно удалить всегда.
+                    if (call != null && (canDelete || call.pending)) {
                         TextButton(onClick = { confirmDelete = true }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
                     }
                 },
@@ -96,7 +99,8 @@ fun CallScreen(vm: DispatchViewModel, id: Long, onEdit: () -> Unit, onBack: () -
         },
     ) { padding ->
         if (call == null) {
-            Text("Вызов не найден", Modifier.padding(padding).padding(16.dp))
+            if (state is UiState.Loading) CircularProgressIndicator(Modifier.padding(padding).padding(16.dp))
+            else Text("Вызов не найден (возможно, уже отправлен или удалён)", Modifier.padding(padding).padding(16.dp))
             return@Scaffold
         }
         val phone = call.callerPhone.orEmpty()
@@ -128,20 +132,28 @@ fun CallScreen(vm: DispatchViewModel, id: Long, onEdit: () -> Unit, onBack: () -
                     modifier = Modifier.weight(1f),
                 ) { Text("🗺 Маршрут") }
             }
+            if (call.pending) {
+                Text(
+                    "Вызов создан без сети и будет отправлен автоматически, как только появится соединение. " +
+                        "Назначить бригаду можно после отправки.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                return@Column
+            }
             when (call.status) {
-                CallStatusDto.NEW -> Button(onClick = { picking = true }, enabled = free.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                CallStatus.NEW -> Button(onClick = { picking = true }, enabled = free.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                     Text(if (free.isEmpty()) "Нет свободных бригад" else "🚒 Назначить бригады · свободно ${free.size}")
                 }
-                CallStatusDto.DISPATCHED -> {
+                CallStatus.DISPATCHED -> {
                     Button(onClick = { vm.arrive(call.id) }, Modifier.fillMaxWidth()) { Text("Прибыли на место") }
                     addBrigade()
                     OutlinedButton(onClick = { vm.recall(call) }, Modifier.fillMaxWidth()) { Text("Отозвать бригады") }
                 }
-                CallStatusDto.ON_SCENE -> {
+                CallStatus.ON_SCENE -> {
                     Button(onClick = { vm.finish(call.id) }, Modifier.fillMaxWidth()) { Text("Завершить вызов") }
                     addBrigade()
                 }
-                CallStatusDto.CLOSED -> {}
+                CallStatus.CLOSED -> {}
             }
         }
     }

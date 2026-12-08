@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kz.itspace.fire.DispatchViewModel
 import kz.itspace.fire.R
-import kz.itspace.fire.data.CallStatusDto
+import kz.itspace.fire.model.CallStatus
 import kz.itspace.fire.model.active
 import kz.itspace.fire.model.available
 import kz.itspace.fire.model.brigadeCalls
@@ -48,33 +49,49 @@ import kz.itspace.fire.model.title
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Long) -> Unit, onNewCall: () -> Unit, onCatalog: () -> Unit) {
+fun DispatchScreen(
+    vm: DispatchViewModel,
+    onOpenCall: (Long) -> Unit,
+    onNewCall: () -> Unit,
+    onCatalog: () -> Unit,
+    onProfile: () -> Unit,
+) {
     val state by vm.calls.collectAsStateWithLifecycle()
     val brigades by vm.brigades.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
+    val connected by vm.connected.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var showDone by rememberSaveable { mutableStateOf(false) }
     var pickFor by rememberSaveable { mutableStateOf<Long?>(null) }
+    WhileVisible { vm.listen() }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Диспетчерская 112") },
+                title = {
+                    Column {
+                        Text("Вызовы")
+                        LiveDot(connected)
+                    }
+                },
                 navigationIcon = { Image(painterResource(R.drawable.ic_fire), null, Modifier.padding(horizontal = 8.dp)) },
-                actions = { TextButton(onClick = onCatalog) { Text("Справочник") } },
+                actions = {
+                    TextButton(onClick = onCatalog) { Text("Справочник") }
+                    TextButton(onClick = onProfile) { Text("Профиль") }
+                },
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = onNewCall) { Text("+ Новый вызов") }
         },
     ) { padding ->
-        PullToRefreshBox(refreshing, vm::refresh, Modifier.fillMaxSize().padding(padding)) {
-            StateContent(state, vm::refresh, emptyText = null) { calls ->
+        PullToRefreshBox(refreshing, { vm.refresh(force = true) }, Modifier.fillMaxSize().padding(padding)) {
+            StateContent(state, { vm.refresh(force = true) }, emptyText = null) { calls ->
                 val visible = remember(calls, query, showDone) { calls.queue(query, showDone) }
                 val busy = remember(calls) { calls.busyBrigades() }
                 val free = remember(brigades, busy) { brigades.available(busy) }
-                val waiting = calls.count { it.status == CallStatusDto.NEW }
+                val waiting = calls.count { it.status == CallStatus.NEW }
                 val onCall = remember(calls) { calls.brigadeCalls() }
 
                 calls.firstOrNull { it.id == pickFor }?.let { call ->
@@ -132,9 +149,9 @@ fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Long) -> Unit, onNewCall:
                         }
                     }
                     listOf(
-                        "Ожидают бригаду" to visible.filter { it.status == CallStatusDto.NEW },
+                        "Ожидают бригаду" to visible.filter { it.status == CallStatus.NEW },
                         "В работе" to visible.filter { it.active },
-                        "Завершённые" to visible.filter { it.status == CallStatusDto.CLOSED },
+                        "Завершённые" to visible.filter { it.status == CallStatus.CLOSED },
                     ).forEach { (title, group) ->
                         if (group.isEmpty()) return@forEach
                         item(key = title) {
@@ -147,17 +164,18 @@ fun DispatchScreen(vm: DispatchViewModel, onOpenCall: (Long) -> Unit, onNewCall:
                         }
                         items(group, key = { it.id }) { call ->
                             CallCard(call, now, onClick = { onOpenCall(call.id) }) {
+                                if (call.pending) return@CallCard
                                 when (call.status) {
-                                    CallStatusDto.NEW -> {
+                                    CallStatus.NEW -> {
                                         if (free.isEmpty()) Text("Нет свободных бригад", color = MaterialTheme.colorScheme.error)
                                         else FilledTonalButton(onClick = { pickFor = call.id }) { Text("🚒 Назначить бригаду") }
                                     }
-                                    CallStatusDto.DISPATCHED -> {
+                                    CallStatus.DISPATCHED -> {
                                         Button(onClick = { vm.arrive(call.id) }) { Text("Прибыли") }
                                         OutlinedButton(onClick = { vm.recall(call) }) { Text("Отозвать") }
                                     }
-                                    CallStatusDto.ON_SCENE -> Button(onClick = { vm.finish(call.id) }) { Text("Завершить") }
-                                    CallStatusDto.CLOSED -> {}
+                                    CallStatus.ON_SCENE -> Button(onClick = { vm.finish(call.id) }) { Text("Завершить") }
+                                    CallStatus.CLOSED -> {}
                                 }
                             }
                         }

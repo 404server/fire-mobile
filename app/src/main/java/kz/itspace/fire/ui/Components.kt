@@ -16,7 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
-import kz.itspace.fire.data.BrigadeDto
+import kz.itspace.fire.model.Brigade
 import kz.itspace.fire.model.brigadeCalls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -40,6 +41,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -52,18 +57,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kz.itspace.fire.R
 import kz.itspace.fire.UiState
-import kz.itspace.fire.data.CallDto
-import kz.itspace.fire.data.CallStatusDto
-import kz.itspace.fire.model.createdMillis
+import kz.itspace.fire.model.Call
+import kz.itspace.fire.model.number
+import kz.itspace.fire.model.CallStatus
 import kz.itspace.fire.model.formatElapsed
 import kz.itspace.fire.model.title
 
 @Composable
-fun CallStatusDto.color(): Color = when (this) {
-    CallStatusDto.NEW -> MaterialTheme.colorScheme.error
-    CallStatusDto.DISPATCHED -> MaterialTheme.colorScheme.secondary
-    CallStatusDto.ON_SCENE -> MaterialTheme.colorScheme.primary
-    CallStatusDto.CLOSED -> MaterialTheme.colorScheme.tertiary
+fun CallStatus.color(): Color = when (this) {
+    CallStatus.NEW -> MaterialTheme.colorScheme.error
+    CallStatus.DISPATCHED -> MaterialTheme.colorScheme.secondary
+    CallStatus.ON_SCENE -> MaterialTheme.colorScheme.primary
+    CallStatus.CLOSED -> MaterialTheme.colorScheme.tertiary
 }
 
 @Composable
@@ -75,7 +80,7 @@ fun Pill(text: String, color: Color) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CallCard(call: CallDto, now: Long, onClick: () -> Unit, actions: @Composable () -> Unit = {}) {
+fun CallCard(call: Call, now: Long, onClick: () -> Unit, actions: @Composable () -> Unit = {}) {
     val color = call.status.color()
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -86,21 +91,22 @@ fun CallCard(call: CallDto, now: Long, onClick: () -> Unit, actions: @Composable
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "#${call.id} · ${call.status.label}",
+                    "${call.number} · ${call.status.label}",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     color = color,
                 )
-                if (call.status != CallStatusDto.CLOSED) {
+                if (call.status != CallStatus.CLOSED) {
                     Text(
                         formatElapsed(now - call.createdMillis),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = if (call.status == CallStatusDto.NEW) color else MaterialTheme.colorScheme.onSurface,
+                        color = if (call.status == CallStatus.NEW) color else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
             Text(call.address, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (call.pending) Pill("⏳ Ожидает отправки на сервер", MaterialTheme.colorScheme.secondary)
             call.description?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     it,
@@ -119,9 +125,9 @@ fun CallCard(call: CallDto, now: Long, onClick: () -> Unit, actions: @Composable
 }
 
 @Composable
-fun StatusSteps(status: CallStatusDto) {
+fun StatusSteps(status: CallStatus) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        CallStatusDto.entries.forEach { step ->
+        CallStatus.entries.forEach { step ->
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(
                     Modifier.fillMaxWidth().height(4.dp)
@@ -140,11 +146,11 @@ fun StatusSteps(status: CallStatusDto) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrigadePicker(
-    call: CallDto,
-    calls: List<CallDto>,
-    brigades: List<BrigadeDto>,
+    call: Call,
+    calls: List<Call>,
+    brigades: List<Brigade>,
     onDismiss: () -> Unit,
-    onConfirm: (List<BrigadeDto>) -> Unit,
+    onConfirm: (List<Brigade>) -> Unit,
 ) {
     val onCall = remember(calls) { calls.brigadeCalls() }
     val options = remember(call, brigades, onCall) {
@@ -246,4 +252,31 @@ fun BackButton(onBack: () -> Unit) {
     IconButton(onClick = onBack) {
         Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
     }
+}
+
+/** Пока экран виден (STARTED), выполняет [block]; в фоне отменяет — сокет не держится зря. */
+@Composable
+fun WhileVisible(block: suspend () -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { block() }
+    }
+}
+
+/** Индикатор живого соединения: зелёная точка «онлайн» или серая «нет связи». */
+@Composable
+fun LiveDot(connected: Boolean) {
+    val color = if (connected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Text(if (connected) "онлайн" else "нет связи", style = MaterialTheme.typography.labelMedium, color = color)
+    }
+}
+
+/** Статус бригады для справочника: свободна, без машины или этап вызова. */
+@Composable
+fun BrigadeStatus(hasTruck: Boolean, busy: kz.itspace.fire.model.Busy?) = when {
+    busy != null -> Pill("${busy.status.label} · вызов #${busy.callId}", busy.status.color())
+    !hasTruck -> Pill("Без машины", MaterialTheme.colorScheme.error)
+    else -> Pill("Свободна", MaterialTheme.colorScheme.tertiary)
 }

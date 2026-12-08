@@ -21,14 +21,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import kz.itspace.fire.data.CallDto
+import kz.itspace.fire.model.Call
+import kz.itspace.fire.model.number
 import kz.itspace.fire.model.addressError
 import kz.itspace.fire.model.phoneError
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallFormScreen(
-    initial: CallDto?,
+    initial: Call?,
     onSave: (address: String, phone: String, description: String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -39,7 +40,7 @@ fun CallFormScreen(
     val found = listOf(addressError(address), phoneError(phone))
     val errors = found.map { it.takeIf { submitted } }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(if (initial == null) "Новый вызов" else "Вызов #${initial.id}") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(if (initial == null) "Новый вызов" else "Вызов ${initial.number}") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(
             modifier = Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
