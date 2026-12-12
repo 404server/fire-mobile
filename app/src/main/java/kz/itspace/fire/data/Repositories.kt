@@ -4,6 +4,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kz.itspace.fire.data.local.CallEntity
 import kz.itspace.fire.data.local.FireDao
 import kz.itspace.fire.data.remote.AuthRequest
@@ -108,10 +110,14 @@ class CallRepository(
         tempId to true
     }
 
-    suspend fun pushPending(): List<Call> = dao.pendingCalls().map { local ->
-        val dto = api.createCall(CallRequest(local.address, local.callerPhone, local.description))
-        dao.replacePending(local.id, listOf(dto).toRows())
-        dto.toCall()
+    private val pushLock = Mutex()
+
+    suspend fun pushPending(): List<Call> = pushLock.withLock {
+        dao.pendingCalls().map { local ->
+            val dto = api.createCall(CallRequest(local.address, local.callerPhone, local.description))
+            dao.replacePending(local.id, listOf(dto).toRows())
+            dto.toCall()
+        }
     }
 
     suspend fun update(id: Long, request: CallRequest) = dao.save(listOf(api.updateCall(id, request)).toRows())

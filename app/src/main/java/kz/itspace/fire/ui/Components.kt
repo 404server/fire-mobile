@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
 import kz.itspace.fire.model.Brigade
+import kz.itspace.fire.model.Busy
 import kz.itspace.fire.model.brigadeCalls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -272,7 +273,7 @@ fun LiveDot(connected: Boolean) {
 }
 
 @Composable
-fun BrigadeStatus(hasTruck: Boolean, busy: kz.itspace.fire.model.Busy?) = when {
+fun BrigadeStatus(hasTruck: Boolean, busy: Busy?) = when {
     busy != null -> Pill("${busy.status.label} · вызов #${busy.callId}", busy.status.color())
     !hasTruck -> Pill("Без машины", MaterialTheme.colorScheme.error)
     else -> Pill("Свободна", MaterialTheme.colorScheme.tertiary)

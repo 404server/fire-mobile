@@ -1,6 +1,5 @@
 package kz.itspace.fire.data.remote
 
-import android.util.Log
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -19,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 
 data class CallEventDto(val type: String, val id: Long, val call: CallDto?)
 
-data class BrigadesEventDto(val type: String, val busy: List<BusyDto>)
+data class BrigadesEventDto(val busy: List<BusyDto>)
 
 data class BusyDto(val brigadeId: Long, val callId: Long, val status: CallStatus)
 
@@ -39,31 +38,22 @@ class Sockets(http: OkHttpClient) {
 
     val gson = Gson()
 
-    private fun log(path: String, msg: String) {
-        if (BuildConfig.DEBUG) Log.d("Sockets", "$path: $msg")
-    }
-
     fun open(path: String): Flow<SocketMessage> = callbackFlow {
-        log(path, "connecting to $base$path")
         val socket = client.newWebSocket(Request.Builder().url(base + path).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                log(path, "open (${response.code})")
                 trySend(SocketMessage.Open)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                log(path, "<- $text")
                 trySend(SocketMessage.Text(text))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                log(path, "closing $code $reason")
                 webSocket.close(1000, null)
                 close()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                log(path, "failure ${response?.code ?: ""} $t")
                 close(t)
             }
         })
